@@ -1,0 +1,68 @@
+# Coturn STUN/TURN Server Configuration Template for PulseChat / Kognoux
+# Render via `envsubst` (see docker-compose.yml or deploy.sh). Never commit rendered secrets.
+
+# Listener ports
+listening-port=${TURN_LISTENING_PORT}
+tls-listening-port=${TURN_TLS_PORT}
+# Listen on all interfaces (host networking / VPS public interface)
+listening-ip=0.0.0.0
+
+# Public IP mapping (for cloud VMs behind 1:1 NAT, set TURN_EXTERNAL_IP="PUBLIC_IP/PRIVATE_IP")
+external-ip=${TURN_EXTERNAL_IP}
+
+# Relay UDP port range — open in cloud firewall / ufw
+min-port=${TURN_MIN_PORT}
+max-port=${TURN_MAX_PORT}
+
+# Realm & protocol identification
+realm=${TURN_REALM}
+server-name=${TURN_DOMAIN}
+fingerprint
+
+# Recommended: Time-limited HMAC-SHA1 REST credentials (compatible with Firebase Cloud Functions turnCredentials)
+lt-cred-mech
+use-auth-secret
+static-auth-secret=${TURN_STATIC_AUTH_SECRET}
+
+# Optional static user fallback (ONLY use if not running the ephemeral REST credential endpoint;
+# comment out `use-auth-secret` and `static-auth-secret` if switching to static user auth)
+# user=REPLACE_USERNAME:REPLACE_STRONG_PASSWORD
+
+# TLS certificates (Let's Encrypt paths on host)
+cert=/etc/letsencrypt/live/${TURN_DOMAIN}/fullchain.pem
+pkey=/etc/letsencrypt/live/${TURN_DOMAIN}/privkey.pem
+no-tlsv1
+no-tlsv1_1
+cipher-list="ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384"
+
+# Security hardening — block relaying to loopback, multicast, cloud metadata, and private networks
+no-cli
+no-loopback-peers
+no-multicast-peers
+no-stdout-log
+stale-nonce=600
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.0.0.0-192.0.0.255
+denied-peer-ip=192.0.2.0-192.0.2.255
+denied-peer-ip=192.88.99.0-192.88.99.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=198.18.0.0-198.19.255.255
+denied-peer-ip=198.51.100.0-198.51.100.255
+denied-peer-ip=203.0.113.0-203.0.113.255
+denied-peer-ip=224.0.0.0-239.255.255.255
+denied-peer-ip=240.0.0.0-255.255.255.255
+
+# Capacity & abuse protection (tune for your VPS bandwidth)
+user-quota=12
+total-quota=1200
+max-bps=2000000
+bps-capacity=0
+
+# Logging (logrotate recommended on host)
+log-file=/var/log/coturn/turnserver.log
+simple-log

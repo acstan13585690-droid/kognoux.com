@@ -1,0 +1,18 @@
+name = "kognoux-backend"
+main = "src/index.mjs"
+compatibility_date = "2026-01-01"
+
+# Non-secret configuration only (Firebase Spark free tier — NO Blaze billing required)
+[vars]
+FIREBASE_PROJECT_ID = "loveflew"
+FIRESTORE_DATABASE_ID = "ai-studio-android-pulsecha-89b492d2-a0cd-4be4-8d8d-6f7f12eb575e"
+
+# Store ALL secrets in Cloudflare Workers Secret Manager (NEVER commit them):
+#   wrangler secret put CLOUDINARY_CLOUD_NAME
+#   wrangler secret put CLOUDINARY_API_KEY
+#   wrangler secret put CLOUDINARY_API_SECRET
+#   wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
+# Optional free-tier / Coturn TURN secrets:
+#   wrangler secret put TURN_URLS
+#   wrangler secret put TURN_STATIC_AUTH_SECRET   # for HMAC ephemeral Coturn
+#   (or TURN_USERNAME + TURN_CREDENTIAL for static free-tier TURN credentials)

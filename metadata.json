@@ -1,0 +1,6 @@
+{
+  "name": "PulseChat",
+  "description": "Real-time messaging app with chats, groups, channels, calls, news feed, and settings matching the provided design.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

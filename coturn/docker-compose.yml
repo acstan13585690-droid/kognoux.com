@@ -1,0 +1,20 @@
+services:
+  coturn:
+    image: coturn/coturn:latest
+    container_name: pulsechat-coturn
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env.coturn
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - ./logs:/var/log/coturn
+    command:
+      - -c
+      - /etc/coturn/turnserver.conf
+    healthcheck:
+      test: ["CMD-SHELL", "ss -lun | grep -q :${TURN_LISTENING_PORT:-3478}"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

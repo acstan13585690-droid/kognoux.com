@@ -1,0 +1,270 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account, profile, privacy, and notification settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "bio": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "avatarColorHex": { "type": "string" },
+        "online": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." },
+        "privacyLastSeen": { "type": "string", "enum": ["EVERYBODY", "CONTACTS", "NOBODY"] },
+        "privacyOnline": { "type": "string", "enum": ["EVERYBODY", "CONTACTS", "NOBODY"] },
+        "privacyProfilePhoto": { "type": "string", "enum": ["EVERYBODY", "CONTACTS", "NOBODY"] },
+        "notificationsEnabled": { "type": "boolean" },
+        "messagePreviewEnabled": { "type": "boolean" },
+        "callRingtoneEnabled": { "type": "boolean" },
+        "channelAlertsEnabled": { "type": "boolean" },
+        "darkThemeEnabled": { "type": "boolean" },
+        "languageCode": { "type": "string" },
+        "fcmToken": { "type": "string" },
+        "premium": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public directory profile without PII for contact search and chat headers.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "bio": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "avatarColorHex": { "type": "string" },
+        "online": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." },
+        "verified": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "updatedAt"]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "Blocked contact record owned by the user.",
+      "type": "object",
+      "properties": {
+        "blockedUserId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." }
+      },
+      "required": ["blockedUserId", "displayName", "createdAt"]
+    },
+    "DownloadItem": {
+      "title": "DownloadItem",
+      "description": "Saved file download metadata owned by the user.",
+      "type": "object",
+      "properties": {
+        "fileName": { "type": "string" },
+        "fileUrl": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." }
+      },
+      "required": ["fileName", "fileUrl", "mimeType", "sizeBytes", "createdAt"]
+    },
+    "ChatPref": {
+      "title": "ChatPref",
+      "description": "Per-user conversation preferences (mute, read timestamp, pin, archive).",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "muted": { "type": "boolean" },
+        "unreadCount": { "type": "integer" },
+        "pinned": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "lastReadAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." }
+      },
+      "required": ["conversationId", "muted", "unreadCount", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Personal chat, group chat, or broadcast channel.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "type": { "type": "string", "enum": ["DIRECT", "GROUP", "CHANNEL"] },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "avatarColorHex": { "type": "string" },
+        "verified": { "type": "boolean" },
+        "premium": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "adminUids": { "type": "array" },
+        "typingUids": { "type": "array" },
+        "subscriberCount": { "type": "integer" },
+        "lastMessageText": { "type": "string" },
+        "lastMessageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "VOICE", "FILE", "GIF", "LINK", "CALL"] },
+        "lastMessageSenderId": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." },
+        "chatThemeHex": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." }
+      },
+      "required": ["ownerId", "type", "title", "memberUids", "adminUids", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Chat message or channel broadcast post with denormalized memberUids.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderPhotoUrl": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "text": { "type": "string" },
+        "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "VOICE", "FILE", "GIF", "LINK"] },
+        "mediaUrl": { "type": "string" },
+        "thumbnailUrl": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "durationMs": { "type": "integer" },
+        "replyToMessageId": { "type": "string" },
+        "replyToText": { "type": "string" },
+        "replyToSenderName": { "type": "string" },
+        "forwardedFromName": { "type": "string" },
+        "reactions": { "type": "object" },
+        "readByUids": { "type": "array" },
+        "deliveredToUids": { "type": "array" },
+        "starredByUids": { "type": "array" },
+        "viewCount": { "type": "integer" },
+        "silent": { "type": "boolean" },
+        "edited": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["SENT", "DELIVERED", "READ"] },
+        "scheduledAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." }
+      },
+      "required": ["conversationId", "senderId", "memberUids", "type", "status", "createdAt", "updatedAt"]
+    },
+    "CallRecord": {
+      "title": "CallRecord",
+      "description": "Audio/video call record and WebRTC signaling state.",
+      "type": "object",
+      "properties": {
+        "callerId": { "type": "string" },
+        "callerName": { "type": "string" },
+        "callerPhotoUrl": { "type": "string" },
+        "calleeId": { "type": "string" },
+        "calleeName": { "type": "string" },
+        "calleePhotoUrl": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "type": { "type": "string", "enum": ["AUDIO", "VIDEO"] },
+        "status": { "type": "string", "enum": ["RINGING", "OUTGOING", "ACCEPTED", "REJECTED", "ENDED", "MISSED"] },
+        "sdpOffer": { "type": "string" },
+        "sdpAnswer": { "type": "string" },
+        "durationSeconds": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." }
+      },
+      "required": ["callerId", "calleeId", "participantUids", "type", "status", "createdAt", "updatedAt"]
+    },
+    "IceCandidate": {
+      "title": "IceCandidate",
+      "description": "WebRTC ICE candidate for a call.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "sdpMid": { "type": "string" },
+        "sdpMLineIndex": { "type": "integer" },
+        "candidate": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." }
+      },
+      "required": ["senderId", "participantUids", "candidate", "createdAt"]
+    },
+    "NewsPost": {
+      "title": "NewsPost",
+      "description": "Live News feed post.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "category": { "type": "string", "enum": ["Technology", "Sports", "Lifestyle", "World", "General"] },
+        "feedBucket": { "type": "string", "enum": ["FOR_YOU", "TRENDING", "FOLLOWING"] },
+        "title": { "type": "string" },
+        "summary": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "articleUrl": { "type": "string" },
+        "viewCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." }
+      },
+      "required": ["authorId", "authorName", "category", "feedBucket", "title", "createdAt", "updatedAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "User, group, or channel abuse report.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "targetId": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["USER", "GROUP", "CHANNEL"] },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()." }
+      },
+      "required": ["reporterId", "targetId", "targetType", "reason", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account and settings."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public directory profiles for search and messaging."
+    },
+    "/users/{userId}/blocked/{blockedUserId}": {
+      "schema": { "$ref": "#/entities/BlockedUser" },
+      "description": "User blocked list."
+    },
+    "/users/{userId}/downloads/{downloadId}": {
+      "schema": { "$ref": "#/entities/DownloadItem" },
+      "description": "Saved file download records."
+    },
+    "/users/{userId}/chat_prefs/{conversationId}": {
+      "schema": { "$ref": "#/entities/ChatPref" },
+      "description": "Per-user conversation preferences."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Personal chats, group chats, and broadcast channels."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages and channel broadcast posts."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallRecord" },
+      "description": "Audio/video call records and WebRTC signaling."
+    },
+    "/calls/{callId}/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "WebRTC ICE candidates for calls."
+    },
+    "/news_posts/{postId}": {
+      "schema": { "$ref": "#/entities/NewsPost" },
+      "description": "Live news feed posts."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Create-only abuse reports."
+    }
+  }
+}
