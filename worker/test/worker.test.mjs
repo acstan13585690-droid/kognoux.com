@@ -58,8 +58,18 @@ test("GET /health reports flags without leaking any secret values", async () => 
   assert.ok(!text.includes("super-secret-value"));
   const data = JSON.parse(text);
   assert.equal(data.cloudinaryConfigured, true);
+  assert.deepEqual(data.cloudinaryFlags, { cloudName: true, apiKey: true, apiSecret: true });
   assert.equal(data.fcmConfigured, false);
   assert.equal(data.turnConfigured, false);
+
+  const partialResp = await handleRequest(new Request("https://worker.test/health"), {
+    FIREBASE_PROJECT_ID: "loveflew",
+    CLOUDINARY_CLOUD_NAME: "demo",
+    CLOUDINARY_API_KEY: "   ",
+  });
+  const partialData = JSON.parse(await partialResp.text());
+  assert.equal(partialData.cloudinaryConfigured, false);
+  assert.deepEqual(partialData.cloudinaryFlags, { cloudName: true, apiKey: false, apiSecret: false });
 });
 
 test("POST /cloudinary-signature verifies Firebase ID token, sanitizes folder, and computes exact SHA-1", async () => {

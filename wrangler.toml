@@ -1,6 +1,7 @@
 name = "kognoux-com"
 main = "worker/src/index.mjs"
 compatibility_date = "2026-01-01"
+keep_vars = true
 
 # Root-level Wrangler config so Cloudflare Workers Builds detects the Kognoux Worker
 # even if the dashboard Root directory is left at "/" instead of "worker".

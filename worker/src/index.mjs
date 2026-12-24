@@ -311,13 +311,19 @@ export async function handleRequest(request, env, options = {}) {
   if (request.method === "OPTIONS") return jsonResponse({}, 204);
 
   if (url.pathname === "/health" && request.method === "GET") {
+    const hasCloudName = Boolean((env.CLOUDINARY_CLOUD_NAME || "").trim());
+    const hasApiKey = Boolean((env.CLOUDINARY_API_KEY || "").trim());
+    const hasApiSecret = Boolean((env.CLOUDINARY_API_SECRET || "").trim());
     return jsonResponse({
       ok: true,
       mode: "cloudflare-worker-free",
-      cloudinaryConfigured: Boolean(
-        env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET
-      ),
-      fcmConfigured: Boolean(env.FIREBASE_SERVICE_ACCOUNT_JSON && env.FIREBASE_PROJECT_ID),
+      cloudinaryConfigured: hasCloudName && hasApiKey && hasApiSecret,
+      cloudinaryFlags: {
+        cloudName: hasCloudName,
+        apiKey: hasApiKey,
+        apiSecret: hasApiSecret,
+      },
+      fcmConfigured: Boolean((env.FIREBASE_SERVICE_ACCOUNT_JSON || "").trim() && (env.FIREBASE_PROJECT_ID || "").trim()),
       turnConfigured: Boolean(
         (env.TURN_URLS || "").trim() &&
           ((env.TURN_STATIC_AUTH_SECRET || "").trim() ||
