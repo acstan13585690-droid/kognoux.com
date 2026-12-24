@@ -1,4 +1,4 @@
-name = "kognoux-backend"
+name = "kognoux-com"
 main = "src/index.mjs"
 compatibility_date = "2026-01-01"
 

@@ -1,0 +1,20 @@
+name = "kognoux-com"
+main = "worker/src/index.mjs"
+compatibility_date = "2026-01-01"
+
+# Root-level Wrangler config so Cloudflare Workers Builds detects the Kognoux Worker
+# even if the dashboard Root directory is left at "/" instead of "worker".
+# Keep in sync with worker/wrangler.toml (preferred Root directory: "worker").
+[vars]
+FIREBASE_PROJECT_ID = "loveflew"
+FIRESTORE_DATABASE_ID = "ai-studio-android-pulsecha-89b492d2-a0cd-4be4-8d8d-6f7f12eb575e"
+
+# Store ALL secrets in Cloudflare Workers Secret Manager (NEVER commit them):
+#   CLOUDINARY_CLOUD_NAME
+#   CLOUDINARY_API_KEY
+#   CLOUDINARY_API_SECRET
+#   FIREBASE_SERVICE_ACCOUNT_JSON
+# Optional free-tier / Coturn TURN secrets:
+#   TURN_URLS
+#   TURN_STATIC_AUTH_SECRET   # for HMAC ephemeral Coturn
+#   (or TURN_USERNAME + TURN_CREDENTIAL for static free-tier TURN credentials)
