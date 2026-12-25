@@ -1,0 +1,149 @@
+name: Build & Release Kognoux Debug APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-debug-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    name: Build Kognoux-debug.apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK & accept licenses
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: Accept Android SDK licenses for compileSdk 37 auto-download
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore debug keystore (preserves Google Sign-In SHA-1)
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -f "debug.keystore.base64" ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64"
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            echo "Restored debug.keystore from GitHub secret DEBUG_KEYSTORE_BASE64"
+          else
+            echo "::error::Missing debug.keystore.base64 (or DEBUG_KEYSTORE_BASE64 secret). Refusing to generate a random keystore because Google Sign-In requires the registered SHA-1."
+            exit 1
+          fi
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Build debug APK with Gradle
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Prepare Kognoux-debug.apk and SHA-256 checksum
+        id: apk_meta
+        run: |
+          SRC="app/build/outputs/apk/debug/app-debug.apk"
+          OUT="Kognoux-debug.apk"
+          if [ ! -f "$SRC" ]; then
+            echo "::error::Expected APK not found at $SRC"
+            exit 1
+          fi
+          cp "$SRC" "$OUT"
+          SIZE_BYTES=$(stat -c '%s' "$OUT")
+          SIZE_MB=$(awk "BEGIN { printf \"%.1f\", $SIZE_BYTES / 1048576 }")
+          SHA256=$(sha256sum "$OUT" | awk '{print $1}')
+          BUILD_TIME=$(date -u '+%Y-%m-%d %H:%M:%S UTC')
+          echo "${SHA256}  ${OUT}" > "${OUT}.sha256"
+
+          # Verify the APK contains the Cloudflare Worker fix (fail fast if stale)
+          python3 - <<'PY'
+          import zipfile, sys
+          with zipfile.ZipFile("Kognoux-debug.apk", "r") as z:
+              if z.testzip() is not None:
+                  sys.exit("Corrupt APK archive")
+              dex_files = [n for n in z.namelist() if n.endswith(".dex")]
+              has_cfg = any(b"Lcom/example/data/config/BackendConfig;" in z.read(n) for n in dex_files)
+              has_url = any(b"kognoux-com.acstan13585690.workers.dev" in z.read(n) for n in dex_files)
+              if not (has_cfg and has_url):
+                  sys.exit(f"APK missing expected fixes: BackendConfig={has_cfg}, WorkerURL={has_url}")
+          print("APK content verification passed (BackendConfig + Cloudflare Worker URL present).")
+          PY
+
+          echo "size_bytes=${SIZE_BYTES}" >> "$GITHUB_OUTPUT"
+          echo "size_mb=${SIZE_MB}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          echo "build_time=${BUILD_TIME}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish Kognoux-debug.apk as GitHub Release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="latest-debug"
+          NOTES=$(cat <<EOF
+          Latest debug APK built directly from commit \`${GITHUB_SHA}\`.
+
+          - **File:** \`Kognoux-debug.apk\` (installable APK — not a ZIP)
+          - **Size:** \`${{ steps.apk_meta.outputs.size_bytes }}\` bytes (~${{ steps.apk_meta.outputs.size_mb }} MB)
+          - **SHA-256:** \`${{ steps.apk_meta.outputs.sha256 }}\`
+          - **Built:** ${{ steps.apk_meta.outputs.build_time }}
+          - **Package:** \`com.aistudio.pulsechat.vqkmxr\`
+          - **Backend:** \`https://kognoux-com.acstan13585690.workers.dev\`
+          EOF
+          )
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" Kognoux-debug.apk Kognoux-debug.apk.sha256 --clobber
+            gh release edit "$TAG" \
+              --title "Kognoux Debug APK (Latest)" \
+              --notes "$NOTES" \
+              --target "$GITHUB_SHA"
+          else
+            gh release create "$TAG" Kognoux-debug.apk Kognoux-debug.apk.sha256 \
+              --title "Kognoux Debug APK (Latest)" \
+              --notes "$NOTES" \
+              --target "$GITHUB_SHA" \
+              --latest
+          fi
+
+      - name: Verify downloaded Release asset SHA-256 matches build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/release-verify
+          gh release download "latest-debug" \
+            --pattern "Kognoux-debug.apk" \
+            --dir /tmp/release-verify \
+            --clobber
+          DOWNLOADED_SHA=$(sha256sum /tmp/release-verify/Kognoux-debug.apk | awk '{print $1}')
+          BUILT_SHA="${{ steps.apk_meta.outputs.sha256 }}"
+          echo "Built SHA-256:      $BUILT_SHA"
+          echo "Downloaded SHA-256: $DOWNLOADED_SHA"
+          if [ "$DOWNLOADED_SHA" != "$BUILT_SHA" ]; then
+            echo "::error::Release asset SHA-256 mismatch!"
+            exit 1
+          fi
+          echo "Verified: GitHub Release asset Kognoux-debug.apk matches Gradle build byte-for-byte."

@@ -10,6 +10,8 @@ import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -69,14 +71,14 @@ class CloudinaryUploader(
         onProgress: (Float) -> Unit = {},
     ): Result<CloudinaryUploadResult> = withContext(Dispatchers.IO) {
         try {
-            val cloudName = readCloudName()
             val sigEndpoint = readSignatureEndpoint()
             if (sigEndpoint.isBlank()) {
                 return@withContext Result.failure(IllegalStateException(missingConfigDescription()))
             }
-            if (!sigEndpoint.startsWith("https://")) {
+            val parsedSigUrl = sigEndpoint.toHttpUrlOrNull()
+            if (parsedSigUrl == null || parsedSigUrl.scheme != "https") {
                 return@withContext Result.failure(
-                    IllegalStateException("CLOUDINARY_SIGNATURE_ENDPOINT must use HTTPS.")
+                    IllegalStateException("Backend signing endpoint must be a valid HTTPS URL.")
                 )
             }
 
@@ -91,9 +93,20 @@ class CloudinaryUploader(
                 resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }?.takeIf { it > 0L } ?: -1L
             }
 
+            val currentUser = Firebase.auth.currentUser
+            if (currentUser == null) {
+                return@withContext Result.failure(
+                    IllegalStateException("Please sign in with Google before uploading media.")
+                )
+            }
             val idToken = runCatching {
-                Firebase.auth.currentUser?.getIdToken(false)?.await()?.token
-            }.getOrNull()
+                currentUser.getIdToken(false).await().token
+            }.getOrNull().orEmpty()
+            if (idToken.isBlank()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Authentication token unavailable. Please sign in again and retry.")
+                )
+            }
 
             // 1. Request short-lived signed upload parameters from secure backend
             val sigPayload = JSONObject().apply {
@@ -101,14 +114,13 @@ class CloudinaryUploader(
                 put("resourceType", resourceType)
             }.toString()
 
-            val sigRequestBuilder = Request.Builder()
-                .url(sigEndpoint)
+            val sigRequest = Request.Builder()
+                .url(parsedSigUrl)
+                .header("Authorization", "Bearer $idToken")
                 .post(sigPayload.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
-            if (!idToken.isNullOrBlank()) {
-                sigRequestBuilder.header("Authorization", "Bearer $idToken")
-            }
+                .build()
 
-            val sigJson = httpClient.newCall(sigRequestBuilder.build()).execute().use { resp ->
+            val sigJson = httpClient.newCall(sigRequest).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     val errText = resp.body?.string()?.take(200).orEmpty()
                     return@withContext Result.failure(
@@ -118,15 +130,21 @@ class CloudinaryUploader(
                 JSONObject(resp.body?.string().orEmpty())
             }
 
-            val signature = sigJson.optString("signature")
-            val timestamp = sigJson.optString("timestamp")
-            val apiKey = sigJson.optString("api_key").ifBlank { readApiKey() }
-            val resolvedCloud = sigJson.optString("cloud_name").ifBlank { cloudName }
+            val signature = sigJson.optString("signature").trim()
+            val timestamp = sigJson.optString("timestamp").trim()
+            val apiKey = sigJson.optString("api_key").trim().ifBlank { readApiKey() }
+            val resolvedCloud = sigJson.optString("cloud_name").trim().ifBlank { readCloudName() }
+            val signedFolder = sigJson.optString("folder").trim().ifBlank { folder }
             if (signature.isBlank() || timestamp.isBlank() || apiKey.isBlank() || resolvedCloud.isBlank()) {
                 return@withContext Result.failure(
                     IllegalStateException("Backend signature response is missing signature, timestamp, api_key, or cloud_name.")
                 )
             }
+
+            val uploadUrl = buildUploadUrl(resolvedCloud, resourceType)
+                ?: return@withContext Result.failure(
+                    IllegalStateException("Backend returned an invalid Cloudinary cloud name or resource type.")
+                )
 
             // 2. Stream directly to Cloudinary HTTPS API with real byte progress reporting
             val streamingBody = object : RequestBody() {
@@ -159,10 +177,9 @@ class CloudinaryUploader(
                 .addFormDataPart("api_key", apiKey)
                 .addFormDataPart("timestamp", timestamp)
                 .addFormDataPart("signature", signature)
-                .addFormDataPart("folder", folder)
+                .addFormDataPart("folder", signedFolder)
                 .build()
 
-            val uploadUrl = "https://api.cloudinary.com/v1_1/$resolvedCloud/$resourceType/upload"
             val uploadRequest = Request.Builder()
                 .url(uploadUrl)
                 .post(multipart)
@@ -214,5 +231,25 @@ class CloudinaryUploader(
             }
         }
         return name to size
+    }
+
+    companion object {
+        private val CLOUD_NAME_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
+        private val ALLOWED_RESOURCE_TYPES = setOf("image", "video", "raw", "auto")
+
+        internal fun buildUploadUrl(cloudName: String?, resourceType: String?): HttpUrl? {
+            val cleanCloud = cloudName.orEmpty().trim()
+            val cleanType = resourceType.orEmpty().trim().lowercase()
+            if (!CLOUD_NAME_REGEX.matches(cleanCloud)) return null
+            if (cleanType !in ALLOWED_RESOURCE_TYPES) return null
+            return HttpUrl.Builder()
+                .scheme("https")
+                .host("api.cloudinary.com")
+                .addPathSegments("v1_1")
+                .addPathSegment(cleanCloud)
+                .addPathSegment(cleanType)
+                .addPathSegment("upload")
+                .build()
+        }
     }
 }
