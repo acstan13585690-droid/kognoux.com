@@ -48,15 +48,38 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -f "debug.keystore.base64" ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            tr -d ' \t\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "Restored debug.keystore from debug.keystore.base64"
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > debug.keystore
             echo "Restored debug.keystore from GitHub secret DEBUG_KEYSTORE_BASE64"
           else
-            echo "::error::Missing debug.keystore.base64 (or DEBUG_KEYSTORE_BASE64 secret). Refusing to generate a random keystore because Google Sign-In requires the registered SHA-1."
+            echo "::error::Missing debug.keystore.base64 (and GitHub Actions secret DEBUG_KEYSTORE_BASE64). Add DEBUG_KEYSTORE_BASE64 under Settings -> Secrets and variables -> Actions. Refusing to generate a random keystore because Google Sign-In requires the registered SHA-1."
             exit 1
           fi
+
+      - name: Restore app/google-services.json (required for Firebase Auth/Firestore/FCM)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -f "app/google-services.json" ]; then
+            echo "Using checked-in app/google-services.json"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from GitHub secret GOOGLE_SERVICES_JSON"
+          else
+            echo "::error::Missing app/google-services.json (and GitHub Actions secret GOOGLE_SERVICES_JSON). Add GOOGLE_SERVICES_JSON under Settings -> Secrets and variables -> Actions so Firebase works in the built APK."
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json, sys
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          pid = data.get("project_info", {}).get("project_id", "")
+          if not pid:
+              sys.exit("app/google-services.json is missing project_info.project_id")
+          print(f"Verified app/google-services.json (project_id={pid})")
+          PY
 
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
