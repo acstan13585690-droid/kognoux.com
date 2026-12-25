@@ -1,42 +1,30 @@
+"use strict";
+
 const crypto = require("crypto");
 const { onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
 const { onRequest } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
 const admin = require("firebase-admin");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
+const {
+  buildHealthPayload,
+  handleMessageCreated,
+  handleCallCreated,
+  handleCallUpdated,
+} = require("./pushLogic");
 
+// Initialized with Application Default Credentials (default runtime service account).
+// No downloaded service account JSON private key is required.
 admin.initializeApp();
 
 const DATABASE_ID = "ai-studio-android-pulsecha-89b492d2-a0cd-4be4-8d8d-6f7f12eb575e";
-const CALL_TTL_SECONDS = 60;
+const REGION = process.env.FUNCTIONS_REGION || "us-central1";
 
-// Server-only secrets (set via: firebase functions:secrets:set CLOUDINARY_CLOUD_NAME CLOUDINARY_API_KEY CLOUDINARY_API_SECRET)
+// Server-only secrets stored in Google Secret Manager (never in Android code or GitHub).
+// Set via: firebase functions:secrets:set CLOUDINARY_CLOUD_NAME CLOUDINARY_API_KEY CLOUDINARY_API_SECRET
 const cloudinaryCloudName = defineSecret("CLOUDINARY_CLOUD_NAME");
 const cloudinaryApiKey = defineSecret("CLOUDINARY_API_KEY");
 const cloudinaryApiSecret = defineSecret("CLOUDINARY_API_SECRET");
-
-function isInvalidTokenError(err) {
-  const code = err?.code || "";
-  return (
-    code === "messaging/registration-token-not-registered" ||
-    code === "messaging/invalid-registration-token"
-  );
-}
-
-async function sendFcmSafely(db, targetUid, message) {
-  try {
-    await admin.messaging().send(message);
-  } catch (err) {
-    if (isInvalidTokenError(err) && targetUid) {
-      await db.collection("users").doc(targetUid).update({
-        fcmToken: "",
-        updatedAt: FieldValue.serverTimestamp(),
-      }).catch(() => {});
-      return;
-    }
-    throw err;
-  }
-}
 
 function sanitizeFolder(rawFolder) {
   if (typeof rawFolder !== "string") return "pulsechat";
@@ -50,99 +38,103 @@ function sanitizeFolder(rawFolder) {
   return cleaned || "pulsechat";
 }
 
+function getAppDb() {
+  return getFirestore(admin.app(), DATABASE_ID);
+}
+
 /**
- * Sends a high-priority data-only FCM push when a new RINGING call document is created.
- * Wakes up the recipient's Android app even when backgrounded or terminated.
+ * Public readiness check verifying Gen 2 Functions + ADC mode without exposing secrets.
  */
-exports.onCallCreated = onDocumentCreated(
+exports.health = onRequest({ region: REGION }, (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json(
+    buildHealthPayload({
+      projectId: process.env.GCLOUD_PROJECT || admin.app().options.projectId || "loveflew",
+      databaseId: DATABASE_ID,
+      region: REGION,
+    })
+  );
+});
+
+/**
+ * Sends FCM data-only push notifications for new private, group, and channel messages.
+ * Uses ADC via default runtime service account (no service account JSON key required).
+ */
+exports.onMessageCreated = onDocumentCreated(
   {
-    document: "calls/{callId}",
+    document: "conversations/{conversationId}/messages/{messageId}",
     database: DATABASE_ID,
+    region: REGION,
   },
   async (event) => {
     const snap = event.data;
     if (!snap) return;
-    const call = snap.data();
-    const callId = event.params.callId;
-
-    if (!call || call.status !== "RINGING" || !call.calleeId || call.calleeId === call.callerId) {
-      return;
-    }
-
-    const db = getFirestore(DATABASE_ID);
-    const calleeSnap = await db.collection("users").doc(call.calleeId).get();
-    if (!calleeSnap.exists) return;
-
-    const callee = calleeSnap.data();
-    const fcmToken = callee?.fcmToken;
-    if (!fcmToken || callee?.notificationsEnabled === false) return;
-
-    const createdAtMillis = call.createdAt?.toMillis ? call.createdAt.toMillis() : Date.now();
-    if (Date.now() - createdAtMillis > CALL_TTL_SECONDS * 1000) return;
-
-    await sendFcmSafely(db, call.calleeId, {
-      token: fcmToken,
-      android: {
-        priority: "high",
-        ttl: CALL_TTL_SECONDS * 1000,
-      },
-      data: {
-        type: "incoming_call",
-        callId: String(callId),
-        callerId: String(call.callerId || ""),
-        callerName: String(call.callerName || "Incoming call"),
-        callerPhotoUrl: String(call.callerPhotoUrl || ""),
-        calleeId: String(call.calleeId),
-        callType: String(call.type || "AUDIO"),
-        createdAtMillis: String(createdAtMillis),
-      },
+    await handleMessageCreated({
+      db: getAppDb(),
+      messaging: admin.messaging(),
+      fieldValue: FieldValue,
+      conversationId: event.params.conversationId,
+      messageId: event.params.messageId,
+      message: snap.data(),
     });
   }
 );
 
 /**
- * Sends a cancellation data push when a ringing call is accepted, rejected, ended, or missed
- * so ringing notifications dismiss cleanly across devices.
+ * Sends a high-priority data-only FCM push when a new RINGING call document is created.
+ * Wakes up the recipient's Android app when backgrounded or removed from Recent Apps.
+ */
+exports.onCallCreated = onDocumentCreated(
+  {
+    document: "calls/{callId}",
+    database: DATABASE_ID,
+    region: REGION,
+  },
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+    await handleCallCreated({
+      db: getAppDb(),
+      messaging: admin.messaging(),
+      fieldValue: FieldValue,
+      callId: event.params.callId,
+      call: snap.data(),
+    });
+  }
+);
+
+/**
+ * Handles RINGING transitions (including OUTGOING->RINGING, ACCEPTED, REJECTED, ENDED, MISSED)
+ * so ringing notifications dismiss cleanly and callers get rejection/missed alerts immediately.
  */
 exports.onCallUpdated = onDocumentUpdated(
   {
     document: "calls/{callId}",
     database: DATABASE_ID,
+    region: REGION,
   },
   async (event) => {
     const before = event.data?.before?.data();
     const after = event.data?.after?.data();
-    const callId = event.params.callId;
-    if (!before || !after || !after.calleeId) return;
-
-    if (before.status === "RINGING" && after.status !== "RINGING") {
-      const db = getFirestore(DATABASE_ID);
-      const calleeSnap = await db.collection("users").doc(after.calleeId).get();
-      const fcmToken = calleeSnap.data()?.fcmToken;
-      if (!fcmToken) return;
-
-      await sendFcmSafely(db, after.calleeId, {
-        token: fcmToken,
-        android: {
-          priority: "high",
-          ttl: 30_000,
-        },
-        data: {
-          type: "call_cancelled",
-          callId: String(callId),
-          status: String(after.status),
-        },
-      });
-    }
+    if (!before || !after) return;
+    await handleCallUpdated({
+      db: getAppDb(),
+      messaging: admin.messaging(),
+      fieldValue: FieldValue,
+      callId: event.params.callId,
+      before,
+      after,
+    });
   }
 );
 
 /**
  * Authenticated HTTPS endpoint returning a short-lived Cloudinary upload signature.
- * CLOUDINARY_API_SECRET stays strictly on the backend and is never sent to Android clients.
+ * CLOUDINARY_API_SECRET stays strictly in Secret Manager and is never sent to Android clients.
  */
 exports.cloudinarySignature = onRequest(
   {
+    region: REGION,
     secrets: [cloudinaryCloudName, cloudinaryApiKey, cloudinaryApiSecret],
   },
   async (req, res) => {
@@ -188,13 +180,10 @@ exports.cloudinarySignature = onRequest(
 );
 
 /**
- * Optional authenticated HTTPS endpoint returning short-lived (1 hour) Coturn REST HMAC-SHA1
- * TURN credentials once a real TURN server is deployed.
- *
- * When TURN_STATIC_AUTH_SECRET or TURN_URLS are not set, it does NOT invent fake servers —
- * it safely returns public STUN servers with stunOnly: true.
+ * Authenticated HTTPS endpoint returning short-lived (1 hour) Coturn REST HMAC-SHA1
+ * TURN credentials when configured, or public STUN servers with stunOnly: true.
  */
-exports.turnCredentials = onRequest(async (req, res) => {
+exports.turnCredentials = onRequest({ region: REGION }, async (req, res) => {
   if (req.method !== "POST" && req.method !== "GET") {
     res.status(405).json({ error: "Method not allowed" });
     return;

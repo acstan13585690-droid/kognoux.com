@@ -10,6 +10,11 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 /**
  * Handles background notification actions (e.g., Decline incoming call without opening the app).
@@ -28,21 +33,26 @@ class CallActionReceiver : BroadcastReceiver() {
             return
         }
 
-        val dbId = context.getString(R.string.firestore_database_id)
-        FirebaseFirestore.getInstance(dbId)
-            .collection("calls")
-            .document(callId)
-            .update(
-                mapOf(
-                    "status" to CallStatus.REJECTED.name,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            )
-            .addOnFailureListener { e ->
+        val appContext = context.applicationContext
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                val dbId = appContext.getString(R.string.firestore_database_id)
+                FirebaseFirestore.getInstance(dbId)
+                    .collection("calls")
+                    .document(callId)
+                    .update(
+                        mapOf(
+                            "status" to CallStatus.REJECTED.name,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                    .await()
+                CallPushNotifier.notifyCallCancelled(callId, CallStatus.REJECTED.name)
+            } catch (e: Exception) {
                 Log.w("CallActionReceiver", "Could not reject call $callId", e)
-            }
-            .addOnCompleteListener {
+            } finally {
                 pendingResult.finish()
             }
+        }
     }
 }

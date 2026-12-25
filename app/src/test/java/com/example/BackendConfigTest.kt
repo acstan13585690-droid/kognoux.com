@@ -76,6 +76,10 @@ class BackendConfigTest {
             BackendConfig.callNotifyUrl(),
         )
         assertEquals(
+            "https://kognoux-com.acstan13585690.workers.dev/message-notify",
+            BackendConfig.messageNotifyUrl(),
+        )
+        assertEquals(
             "https://kognoux-com.acstan13585690.workers.dev/turn-credentials",
             BackendConfig.turnCredentialsUrl(),
         )
@@ -98,5 +102,22 @@ class BackendConfigTest {
         assertNull(CloudinaryUploader.buildUploadUrl("CLOUDINARY_URL=cloudinary://x", "image"))
         assertNull(CloudinaryUploader.buildUploadUrl("gbdw2mzo", "invalid"))
         assertNull(CloudinaryUploader.buildUploadUrl("", "image"))
+    }
+
+    @Test
+    fun cleanOneSignalAppId_acceptsValidUuidAndRejectsPlaceholders() {
+        assertEquals(
+            "11111111-2222-3333-4444-555555555555",
+            BackendConfig.cleanOneSignalAppId(" 11111111-2222-3333-4444-555555555555 "),
+        )
+        assertEquals(
+            "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+            BackendConfig.cleanOneSignalAppId("\"a1b2c3d4-e5f6-7890-abcd-ef1234567890\""),
+        )
+        assertEquals("", BackendConfig.cleanOneSignalAppId("YOUR_ONESIGNAL_APP_ID"))
+        assertEquals("", BackendConfig.cleanOneSignalAppId("REPLACE_ME"))
+        assertEquals("", BackendConfig.cleanOneSignalAppId("not-a-uuid"))
+        assertEquals("", BackendConfig.cleanOneSignalAppId(""))
+        assertEquals("", BackendConfig.cleanOneSignalAppId(null))
     }
 }

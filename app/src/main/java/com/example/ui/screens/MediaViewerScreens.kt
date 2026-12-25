@@ -280,8 +280,14 @@ fun FileDownloadsScreen(
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         IconButton(onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeFile.mediaUrl)))
+                            if (activeFile.mediaUrl.isBlank()) {
+                                android.widget.Toast.makeText(context, "File link unavailable", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeFile.mediaUrl)))
+                                }.onFailure {
+                                    android.widget.Toast.makeText(context, "No app found to open this file", android.widget.Toast.LENGTH_SHORT).show()
+                                }
                             }
                         }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open", tint = PulseGreen) }
                         IconButton(onClick = { onRecordDownload(activeFile) }) {
@@ -308,8 +314,14 @@ fun FileDownloadsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.fileUrl)))
+                                if (item.fileUrl.isBlank()) {
+                                    android.widget.Toast.makeText(context, "File link unavailable", android.widget.Toast.LENGTH_SHORT).show()
+                                } else {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.fileUrl)))
+                                    }.onFailure {
+                                        android.widget.Toast.makeText(context, "No app found to open this file", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             }
                             .padding(horizontal = 16.dp, vertical = 12.dp),

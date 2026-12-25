@@ -55,6 +55,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -87,6 +88,8 @@ import com.example.data.model.PublicProfile
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ProfileAvatar
 import com.example.ui.components.VerifiedBadge
+import com.example.ui.viewmodel.UploadProgressState
+import com.example.ui.viewmodel.UploadScope
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.GroupedBgLight
 import com.example.ui.theme.PillSurfaceLight
@@ -102,9 +105,11 @@ import com.example.ui.theme.SubtleBorder
 fun NewChatScreen(
     currentUserId: String,
     contacts: List<PublicProfile>,
+    uploadState: UploadProgressState = UploadProgressState(),
+    onDismissUploadError: () -> Unit = {},
     onBack: () -> Unit,
     onStartDirectChat: (PublicProfile) -> Unit,
-    onCreateGroupOrChannel: (ConversationType, String, String, List<String>, Uri?) -> Unit,
+    onCreateGroupOrChannel: (ConversationType, String, String, List<String>, Uri?, () -> Unit, (String) -> Unit) -> Unit,
     onOpenProfile: (PublicProfile) -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -115,9 +120,14 @@ fun NewChatScreen(
     var titleInput by remember { mutableStateOf("") }
     var descInput by remember { mutableStateOf("") }
     var selectedPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var isCreating by remember { mutableStateOf(false) }
+    var createError by remember { mutableStateOf<String?>(null) }
 
     val groupPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) selectedPhotoUri = uri
+        if (uri != null) {
+            selectedPhotoUri = uri
+            createError = null
+        }
     }
 
     val otherContacts = remember(contacts, currentUserId, query) {
@@ -256,8 +266,19 @@ fun NewChatScreen(
 
     createDialogType?.let { type ->
         val isChan = type == ConversationType.CHANNEL
+        val uploadingPhoto = uploadState.scope == UploadScope.GROUP_PHOTO && uploadState.active && uploadState.pendingConversationId == null
+        val displayError = createError ?: if (uploadState.scope == UploadScope.GROUP_PHOTO && uploadState.pendingConversationId == null) uploadState.error else null
         AlertDialog(
-            onDismissRequest = { createDialogType = null; titleInput = ""; descInput = ""; selectedPhotoUri = null },
+            onDismissRequest = {
+                if (!isCreating && !uploadingPhoto) {
+                    onDismissUploadError()
+                    createDialogType = null
+                    titleInput = ""
+                    descInput = ""
+                    selectedPhotoUri = null
+                    createError = null
+                }
+            },
             title = { Text(if (isChan) "Create Channel" else "Create Group") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -266,7 +287,7 @@ fun NewChatScreen(
                             .size(76.dp)
                             .clip(CircleShape)
                             .background(PulseGreenSoft)
-                            .clickable {
+                            .clickable(enabled = !isCreating && !uploadingPhoto) {
                                 groupPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             },
                         contentAlignment = Alignment.Center,
@@ -282,45 +303,106 @@ fun NewChatScreen(
                             Icon(Icons.Filled.CameraAlt, "Add photo", tint = PulseGreen, modifier = Modifier.size(28.dp))
                         }
                     }
-                    TextButton(onClick = {
-                        groupPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }) {
+                    TextButton(
+                        enabled = !isCreating && !uploadingPhoto,
+                        onClick = {
+                            groupPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                    ) {
                         Text(if (selectedPhotoUri != null) "Change Photo" else "Add Photo (optional)", color = PulseGreen, fontSize = 12.sp)
                     }
                     OutlinedTextField(
                         value = titleInput,
-                        onValueChange = { titleInput = it },
+                        onValueChange = { if (it.length <= 80) { titleInput = it; createError = null } },
                         label = { Text(if (isChan) "Channel name" else "Group name") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !isCreating && !uploadingPhoto,
+                        modifier = Modifier.fillMaxWidth().testTag("create_group_name_input"),
                     )
                     OutlinedTextField(
                         value = descInput,
                         onValueChange = { descInput = it },
                         label = { Text("Description (optional)") },
+                        enabled = !isCreating && !uploadingPhoto,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (!isChan) {
+                        Text(
+                            text = if (selectedIds.isEmpty()) "Tip: check contacts before tapping Create to add members."
+                            else "Members selected: ${selectedIds.size} (plus you as admin)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (uploadingPhoto || isCreating) {
+                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = if (uploadingPhoto) "Uploading photo..." else "Creating...",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            LinearProgressIndicator(
+                                progress = { if (uploadingPhoto) uploadState.progress.coerceIn(0f, 1f) else 0.7f },
+                                color = PulseGreen,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    if (!displayError.isNullOrBlank()) {
+                        Text(
+                            text = displayError,
+                            color = DangerRed,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
+                    enabled = !isCreating && !uploadingPhoto && titleInput.isNotBlank(),
                     onClick = {
-                        if (titleInput.isNotBlank()) {
-                            onCreateGroupOrChannel(type, titleInput, descInput, selectedIds.toList(), selectedPhotoUri)
-                            createDialogType = null
-                            titleInput = ""
-                            descInput = ""
-                            selectedPhotoUri = null
-                            selectedIds.clear()
-                        }
+                        createError = null
+                        onDismissUploadError()
+                        isCreating = true
+                        onCreateGroupOrChannel(
+                            type,
+                            titleInput,
+                            descInput,
+                            selectedIds.toList(),
+                            selectedPhotoUri,
+                            {
+                                isCreating = false
+                                createDialogType = null
+                                titleInput = ""
+                                descInput = ""
+                                selectedPhotoUri = null
+                                createError = null
+                                selectedIds.clear()
+                            },
+                            { err ->
+                                isCreating = false
+                                createError = err
+                            },
+                        )
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PulseGreen),
+                    modifier = Modifier.testTag("create_group_confirm_button"),
                 ) {
-                    Text("Create")
+                    Text(if (displayError != null) "Retry" else "Create")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { createDialogType = null; selectedPhotoUri = null }) {
+                TextButton(
+                    enabled = !isCreating && !uploadingPhoto,
+                    onClick = {
+                        onDismissUploadError()
+                        createDialogType = null
+                        selectedPhotoUri = null
+                        createError = null
+                    },
+                ) {
                     Text(stringResource(R.string.action_cancel))
                 }
             },

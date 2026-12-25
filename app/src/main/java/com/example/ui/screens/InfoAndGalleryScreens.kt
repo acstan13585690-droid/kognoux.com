@@ -521,6 +521,7 @@ fun ChatOrGroupInfoScreen(
     onAudioCall: () -> Unit,
     onVideoCall: () -> Unit,
     onToggleMute: () -> Unit,
+    onUpdateGroupName: (String) -> Unit,
     onUpdateDescription: (String) -> Unit,
     onUpdateTheme: (String) -> Unit,
     onUploadGroupPhoto: (Uri) -> Unit,
@@ -532,7 +533,11 @@ fun ChatOrGroupInfoScreen(
 ) {
     BackHandler(onBack = onBack)
     val isGroup = conversation.parsedType == ConversationType.GROUP
-    val canEditPhoto = isGroup && isAdmin
+    val canEditGroup = isGroup && isAdmin
+    val canEditPhoto = canEditGroup
+    var showNameDialog by remember { mutableStateOf(false) }
+    var nameInput by remember { mutableStateOf(conversation.title) }
+    var nameError by remember { mutableStateOf<String?>(null) }
     var showDescDialog by remember { mutableStateOf(false) }
     var descInput by remember { mutableStateOf(conversation.description) }
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -569,9 +574,25 @@ fun ChatOrGroupInfoScreen(
                 IconButton(onClick = onBack, modifier = Modifier.testTag("back_button")) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back))
                 }
-                Text("Chat Info", style = MaterialTheme.typography.titleLarge)
-                IconButton(onClick = { showDescDialog = true }) {
-                    Icon(Icons.Filled.MoreVert, stringResource(R.string.cd_more))
+                Text(if (isGroup) "Group Info" else "Chat Info", style = MaterialTheme.typography.titleLarge)
+                if (!isGroup || canEditGroup) {
+                    IconButton(
+                        onClick = {
+                            if (canEditGroup) {
+                                nameInput = conversation.title
+                                nameError = null
+                                showNameDialog = true
+                            } else {
+                                descInput = conversation.description
+                                showDescDialog = true
+                            }
+                        },
+                        modifier = Modifier.testTag("edit_group_header_button"),
+                    ) {
+                        Icon(if (canEditGroup) Icons.Filled.Edit else Icons.Filled.MoreVert, if (canEditGroup) "Edit group name" else stringResource(R.string.cd_more))
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(48.dp))
                 }
             }
 
@@ -595,15 +616,23 @@ fun ChatOrGroupInfoScreen(
                         } else Modifier,
                     )
                     if (canEditPhoto) {
-                        Surface(
-                            onClick = {
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            },
-                            shape = CircleShape,
-                            color = PulseGreen,
-                            modifier = Modifier.size(36.dp),
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }
+                                .testTag("change_group_photo_button"),
+                            contentAlignment = Alignment.BottomEnd,
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(PulseGreen),
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 Icon(Icons.Filled.CameraAlt, "Change group photo", tint = PureWhite, modifier = Modifier.size(18.dp))
                             }
                         }
@@ -621,7 +650,32 @@ fun ChatOrGroupInfoScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(14.dp))
-                Text(conversation.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                ) {
+                    Text(
+                        text = conversation.title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (canEditGroup) {
+                        IconButton(
+                            onClick = {
+                                nameInput = conversation.title
+                                nameError = null
+                                showNameDialog = true
+                            },
+                            modifier = Modifier.testTag("edit_group_name_icon_button"),
+                        ) {
+                            Icon(Icons.Filled.Edit, "Edit group name", tint = PulseGreen, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = if (isGroup) "Group • ${conversation.memberUids.size} members" else "Direct chat",
@@ -647,11 +701,30 @@ fun ChatOrGroupInfoScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            if (canEditGroup) {
+                InfoListRow(
+                    icon = Icons.Filled.Edit,
+                    title = "Edit Group Name",
+                    subtitle = conversation.title,
+                    onClick = {
+                        nameInput = conversation.title
+                        nameError = null
+                        showNameDialog = true
+                    },
+                )
+                HorizontalDivider(thickness = 0.6.dp, modifier = Modifier.padding(horizontal = 16.dp))
+            }
+
             InfoListRow(
                 icon = Icons.Filled.Edit,
                 title = if (isGroup) "Group Description" else "About",
-                subtitle = conversation.description.ifBlank { "Tap to add a description" },
-                onClick = { showDescDialog = true },
+                subtitle = conversation.description.ifBlank { if (!isGroup || canEditGroup) "Tap to add a description" else "No description" },
+                onClick = {
+                    if (!isGroup || canEditGroup) {
+                        descInput = conversation.description
+                        showDescDialog = true
+                    }
+                },
             )
             HorizontalDivider(thickness = 0.6.dp, modifier = Modifier.padding(horizontal = 16.dp))
 
@@ -707,6 +780,47 @@ fun ChatOrGroupInfoScreen(
             HorizontalDivider(thickness = 0.6.dp, modifier = Modifier.padding(horizontal = 16.dp))
             InfoListRow(Icons.Filled.Report, if (isGroup) "Report Group" else "Report User", tint = DangerRed, onClick = { showReportDialog = true })
         }
+    }
+
+    if (showNameDialog && canEditGroup) {
+        AlertDialog(
+            onDismissRequest = { showNameDialog = false; nameError = null },
+            title = { Text("Edit Group Name") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { if (it.length <= 80) { nameInput = it; nameError = null } },
+                        label = { Text("Group name") },
+                        singleLine = true,
+                        isError = nameError != null,
+                        supportingText = {
+                            Text(nameError ?: "${nameInput.length}/80")
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("edit_group_name_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = nameInput.trim()
+                        if (trimmed.isEmpty()) {
+                            nameError = "Group name cannot be empty"
+                        } else {
+                            onUpdateGroupName(trimmed)
+                            showNameDialog = false
+                            nameError = null
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PulseGreen),
+                    modifier = Modifier.testTag("save_group_name_button"),
+                ) { Text(stringResource(R.string.action_save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNameDialog = false; nameError = null }) { Text(stringResource(R.string.action_cancel)) }
+            },
+        )
     }
 
     if (showDescDialog) {

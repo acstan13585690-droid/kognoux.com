@@ -1,9 +1,14 @@
 package com.example.ui
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -40,6 +45,7 @@ import com.example.data.model.Message
 import com.example.data.model.PublicProfile
 import com.example.data.model.UiState
 import com.example.data.notifications.NotificationHelper
+import com.example.data.notifications.OneSignalBridge
 import com.example.data.repository.CallsAndNewsRepository
 import com.example.data.repository.PulseChatRepository
 import com.example.ui.components.FloatingBottomNavBar
@@ -71,6 +77,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 data class IncomingCallIntent(
     val callId: String,
@@ -100,6 +107,8 @@ private sealed interface AppDestination {
 fun PulseChatRoot(
     incomingCallIntent: IncomingCallIntent? = null,
     onIncomingCallIntentConsumed: () -> Unit = {},
+    openConversationId: String? = null,
+    onOpenConversationConsumed: () -> Unit = {},
 ) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
@@ -122,6 +131,8 @@ fun PulseChatRoot(
                 currentUserId = user.uid,
                 incomingCallIntent = incomingCallIntent,
                 onIncomingCallIntentConsumed = onIncomingCallIntentConsumed,
+                openConversationId = openConversationId,
+                onOpenConversationConsumed = onOpenConversationConsumed,
             )
         }
     }
@@ -132,6 +143,8 @@ private fun AuthenticatedPulseChatApp(
     currentUserId: String,
     incomingCallIntent: IncomingCallIntent?,
     onIncomingCallIntentConsumed: () -> Unit,
+    openConversationId: String?,
+    onOpenConversationConsumed: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -231,6 +244,26 @@ private fun AuthenticatedPulseChatApp(
         }
     }
 
+    // Request POST_NOTIFICATIONS runtime permission politely once on Android 13+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+    var askedNotifPermission by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !askedNotifPermission &&
+            !NotificationHelper.hasNotificationPermission(context)
+        ) {
+            askedNotifPermission = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(currentUserId) {
+        OneSignalBridge.login(currentUserId)
+    }
+
     // Route incoming call notification tap / Accept action directly to that exact callId
     LaunchedEffect(incomingCallIntent) {
         val intentCall = incomingCallIntent ?: return@LaunchedEffect
@@ -240,6 +273,14 @@ private fun AuthenticatedPulseChatApp(
             viewModel.updateCallStatus(intentCall.callId, CallStatus.ACCEPTED)
         }
         onIncomingCallIntentConsumed()
+    }
+
+    // Route message notification tap directly to that exact conversationId
+    LaunchedEffect(openConversationId) {
+        val convId = openConversationId ?: return@LaunchedEffect
+        viewModel.markConversationRead(convId)
+        destination = AppDestination.ConversationView(convId)
+        onOpenConversationConsumed()
     }
 
     // Surface incoming ringing call automatically while app is open & ignore expired calls
@@ -253,14 +294,18 @@ private fun AuthenticatedPulseChatApp(
     }
     LaunchedEffect(incomingRingingCall?.id) {
         if (incomingRingingCall != null && destination !is AppDestination.CallSession) {
-            val createdMs = incomingRingingCall.createdAt?.toDate()?.time ?: 0L
-            NotificationHelper.showIncomingCallNotification(
-                context = context,
-                callId = incomingRingingCall.id,
-                callerName = incomingRingingCall.callerName.ifBlank { "PulseChat Call" },
-                isVideo = incomingRingingCall.parsedType == CallType.VIDEO,
-                createdAtMillis = createdMs,
-            )
+            if (account?.notificationsEnabled != false) {
+                val createdMs = incomingRingingCall.createdAt?.toDate()?.time ?: 0L
+                NotificationHelper.showIncomingCallNotification(
+                    context = context,
+                    callId = incomingRingingCall.id,
+                    callerName = incomingRingingCall.callerName.ifBlank { "PulseChat Call" },
+                    isVideo = incomingRingingCall.parsedType == CallType.VIDEO,
+                    createdAtMillis = createdMs,
+                    callerPhotoUrl = incomingRingingCall.callerPhotoUrl,
+                    playRingtone = account?.callRingtoneEnabled ?: true,
+                )
+            }
             destination = AppDestination.CallSession(incomingRingingCall.id)
         }
     }
@@ -330,7 +375,11 @@ private fun AuthenticatedPulseChatApp(
                                     onLanguageChange = { viewModel.updateSetting("languageCode", it) },
                                     onLogOut = {
                                         viewModel.setPresence(false)
-                                        performSignOut(credentialManager, scope)
+                                        OneSignalBridge.logout()
+                                        scope.launch {
+                                            viewModel.clearFcmTokenForSignOut()
+                                            performSignOut(credentialManager, scope)
+                                        }
                                     },
                                     onShowMessage = { viewModel.showMessage(it) },
                                 )
@@ -349,12 +398,30 @@ private fun AuthenticatedPulseChatApp(
 
                     is AppDestination.ConversationView -> {
                         val conv = conversations.firstOrNull { it.id == dest.conversationId }
-                        if (conv == null) {
-                            LaunchedEffect(Unit) { destination = AppDestination.MainTabs }
+                        if (conv == null && conversationsState is UiState.Loading) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator()
+                            }
+                        } else if (conv == null) {
+                            LaunchedEffect(conversationsState, dest.conversationId) {
+                                destination = AppDestination.MainTabs
+                            }
                         } else {
                             val messagesState by remember(conv.id) {
                                 viewModel.observeMessages(conv.id)
                             }.collectAsState(initial = UiState.Loading)
+
+                            DisposableEffect(conv.id) {
+                                NotificationHelper.activeConversationId = conv.id
+                                onDispose {
+                                    if (NotificationHelper.activeConversationId == conv.id) {
+                                        NotificationHelper.activeConversationId = null
+                                    }
+                                }
+                            }
 
                             ConversationScreen(
                                 conversation = conv,
@@ -469,6 +536,9 @@ private fun AuthenticatedPulseChatApp(
                                         }
                                     },
                                     onToggleMute = { viewModel.setChatMuted(conv.id, !muted) },
+                                    onUpdateGroupName = { name ->
+                                        viewModel.renameGroup(conv.id, name)
+                                    },
                                     onUpdateDescription = { desc ->
                                         viewModel.updateConversation(conv.id, mapOf("description" to desc), "Description updated")
                                     },
@@ -512,16 +582,27 @@ private fun AuthenticatedPulseChatApp(
                     is AppDestination.NewChat -> NewChatScreen(
                         currentUserId = currentUserId,
                         contacts = contacts,
+                        uploadState = uploadState,
+                        onDismissUploadError = { viewModel.dismissUploadError() },
                         onBack = { destination = AppDestination.MainTabs },
                         onStartDirectChat = { p ->
                             viewModel.openDirectChat(p) { cid ->
                                 destination = AppDestination.ConversationView(cid)
                             }
                         },
-                        onCreateGroupOrChannel = { type, title, desc, members, photoUri ->
-                            viewModel.createGroupOrChannel(type, title, desc, members, photoUri) { cid ->
-                                destination = AppDestination.ConversationView(cid)
-                            }
+                        onCreateGroupOrChannel = { type, title, desc, members, photoUri, onDone, onFailed ->
+                            viewModel.createGroupOrChannel(
+                                type = type,
+                                title = title,
+                                description = desc,
+                                memberUids = members,
+                                photoUri = photoUri,
+                                onCreated = { cid ->
+                                    onDone()
+                                    destination = AppDestination.ConversationView(cid)
+                                },
+                                onFailed = onFailed,
+                            )
                         },
                         onOpenProfile = { p -> destination = AppDestination.UserProfile(p) },
                     )
@@ -687,7 +768,11 @@ private fun AuthenticatedPulseChatApp(
                         onDismissUploadError = { viewModel.dismissUploadError() },
                         onDeleteAccount = {
                             viewModel.deleteAccountData {
-                                performSignOut(credentialManager, scope)
+                                OneSignalBridge.logout()
+                                scope.launch {
+                                    viewModel.clearFcmTokenForSignOut()
+                                    performSignOut(credentialManager, scope)
+                                }
                             }
                         },
                     )

@@ -41,6 +41,7 @@ object CallPushNotifier {
     }
 
     private suspend fun dispatch(callId: String, type: String, status: String) {
+        if (!BackendConfig.LEGACY_WORKER_PUSH_ENABLED) return
         val endpoint = BackendConfig.callNotifyUrl()
         if (endpoint.isBlank() || callId.isBlank()) return
 

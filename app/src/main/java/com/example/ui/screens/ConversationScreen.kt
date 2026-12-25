@@ -243,16 +243,27 @@ fun ConversationScreen(
         if (searchQuery.isBlank()) messages
         else messages.filter {
             it.text.contains(searchQuery, ignoreCase = true) ||
-                it.fileName.contains(searchQuery, ignoreCase = true)
+                it.fileName.contains(searchQuery, ignoreCase = true) ||
+                it.senderName.contains(searchQuery, ignoreCase = true)
         }
     }
-    val mediaImages = remember(messages) { messages.filter { it.parsedType == MessageType.IMAGE && it.mediaUrl.isNotBlank() } }
+    val mediaImages = remember(messages) {
+        messages.filter {
+            (it.parsedType == MessageType.IMAGE || it.parsedType == MessageType.GIF) &&
+                it.mediaUrl.isNotBlank()
+        }
+    }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(displayed.size) {
+    LaunchedEffect(displayed.size, displayed.lastOrNull()?.id) {
         if (displayed.isNotEmpty()) {
             listState.animateScrollToItem(displayed.lastIndex)
-            displayed.lastOrNull()?.let { onMarkMessageRead(it) }
+            displayed
+                .asReversed()
+                .asSequence()
+                .filter { it.senderId != currentUserId && currentUserId !in it.readByUids }
+                .take(25)
+                .forEach { onMarkMessageRead(it) }
         }
     }
 
@@ -354,6 +365,16 @@ fun ConversationScreen(
                                 icon = Icons.Filled.Search,
                                 contentDescription = stringResource(R.string.cd_search),
                                 onClick = { showSearchBar = !showSearchBar },
+                            )
+                            ProfileAvatar(
+                                name = conversation.title,
+                                photoUrl = conversation.photoUrl,
+                                colorKey = conversation.id,
+                                colorHex = conversation.avatarColorHex,
+                                size = 48.dp,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onOpenInfo),
                             )
                         }
                     }

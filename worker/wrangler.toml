@@ -8,11 +8,27 @@ keep_vars = true
 FIREBASE_PROJECT_ID = "loveflew"
 FIRESTORE_DATABASE_ID = "ai-studio-android-pulsecha-89b492d2-a0cd-4be4-8d8d-6f7f12eb575e"
 
+# Option A (Preferred keyless WIF — Cloudflare Federated Credentials Beta, uncomment after creating GCP WIF pool):
+# [[federated_credentials]]
+# binding = "GOOGLE_CLOUD"
+# provider = "google"
+# ... (configure pool/provider/service account impersonation in Cloudflare Dashboard)
+
 # Store ALL secrets in Cloudflare Workers Secret Manager (NEVER commit them):
 #   wrangler secret put CLOUDINARY_CLOUD_NAME
 #   wrangler secret put CLOUDINARY_API_KEY
 #   wrangler secret put CLOUDINARY_API_SECRET
+#   wrangler secret put ONESIGNAL_APP_ID
+#   wrangler secret put ONESIGNAL_REST_API_KEY
+#
+# Option B (Keyless Spark no-card OAuth 2.0 refresh token — no service-account JSON file required):
+#   wrangler secret put GOOGLE_OAUTH_CLIENT_ID
+#   wrangler secret put GOOGLE_OAUTH_CLIENT_SECRET
+#   wrangler secret put GOOGLE_OAUTH_REFRESH_TOKEN
+#
+# Option C (Legacy service-account JSON — only if org policy allows key creation):
 #   wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
+#
 # Optional free-tier / Coturn TURN secrets:
 #   wrangler secret put TURN_URLS
 #   wrangler secret put TURN_STATIC_AUTH_SECRET   # for HMAC ephemeral Coturn

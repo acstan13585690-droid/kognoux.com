@@ -63,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +89,7 @@ import com.example.data.model.UiState
 import com.example.data.repository.CallsAndNewsRepository
 import com.example.data.webrtc.TurnCredentialsClient
 import com.example.data.webrtc.WebRtcCallManager
+import com.example.data.webrtc.WebRtcSignalingGuard
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ProfileAvatar
 import com.example.ui.theme.DangerRed
@@ -96,6 +98,7 @@ import com.example.ui.theme.PulseGreen
 import com.example.ui.theme.PureWhite
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.IceCandidate
 import org.webrtc.PeerConnection
 import org.webrtc.RendererCommon
@@ -375,9 +378,13 @@ fun CallSessionScreen(
     var hasRemoteVideo by remember { mutableStateOf(false) }
     var rtcError by remember { mutableStateOf<String?>(null) }
 
+    val latestMuted by rememberUpdatedState(muted)
+    val latestSpeaker by rememberUpdatedState(speaker)
+    val latestCameraOn by rememberUpdatedState(cameraOn)
+
     val appliedCandidateIds = remember(call.id) { mutableSetOf<String>() }
-    var offerSent by remember(call.id) { mutableStateOf(false) }
-    var answerSent by remember(call.id) { mutableStateOf(false) }
+    val signalingGuard = remember(call.id) { WebRtcSignalingGuard<IceCandidate>() }
+    var isEngineReady by remember(call.id) { mutableStateOf(false) }
     var remoteView by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
     var localView by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
 
@@ -398,7 +405,9 @@ fun CallSessionScreen(
                     PeerConnection.PeerConnectionState.CLOSED -> "Call ended"
                     else -> rtcStatus
                 }
-                if (state == PeerConnection.PeerConnectionState.FAILED) {
+                if (state == PeerConnection.PeerConnectionState.CONNECTED) {
+                    rtcError = null
+                } else if (state == PeerConnection.PeerConnectionState.FAILED) {
                     rtcError = if (turnConfigured) {
                         "WebRTC media connection failed. Check network stability and try again."
                     } else {
@@ -411,42 +420,76 @@ fun CallSessionScreen(
         )
     }
 
-    // Initialize WebRTC engine once permissions are granted and call is active (or caller starts ringing)
+    // Initialize WebRTC engine once permissions are granted and call is active (or caller starts ringing).
+    // All SDP offer/answer/remoteAnswer calls strictly wait for isEngineReady == true.
     val shouldInitEngine = permissionsGranted && (!isIncoming || isAccepted)
     LaunchedEffect(shouldInitEngine) {
-        if (shouldInitEngine) {
-            val remoteIce = TurnCredentialsClient.fetchIceServerEntries()
+        if (shouldInitEngine && !isEngineReady) {
+            val remoteIce = withTimeoutOrNull(2_500L) {
+                TurnCredentialsClient.fetchIceServerEntries()
+            } ?: emptyList()
             rtcManager.updateRemoteIceEntries(remoteIce)
             turnConfigured = rtcManager.isTurnConfigured
-            rtcManager.initialize(enableMic = true, enableCamera = isVideo)
-            rtcManager.attachRenderers(localView, remoteView)
-            if (!isIncoming && !offerSent) {
-                offerSent = true
-                rtcManager.createOffer { offer ->
-                    onSaveSdpOffer(offer.description)
-                }
+            val ok = rtcManager.initialize(
+                enableMic = true,
+                enableCamera = isVideo,
+                initialMuted = latestMuted,
+                initialSpeakerEnabled = latestSpeaker,
+                initialCameraOn = latestCameraOn,
+            )
+            if (ok) {
+                localView?.let { rtcManager.attachLocalRenderer(it) }
+                remoteView?.let { rtcManager.attachRemoteRenderer(it) }
+                signalingGuard.markEngineReady()
+                isEngineReady = true
             }
         }
     }
 
-    // Caller consumes SDP Answer when callee replies
-    LaunchedEffect(call.sdpAnswer, shouldInitEngine) {
-        if (!isIncoming && shouldInitEngine && call.sdpAnswer.isNotBlank()) {
+    // Caller creates and persists SDP Offer strictly after engine initialization completes.
+    LaunchedEffect(isEngineReady, isIncoming) {
+        if (!isIncoming && isEngineReady && signalingGuard.tryBeginOffer()) {
+            rtcManager.createOffer(
+                onOfferCreated = { offer ->
+                    signalingGuard.markOfferSent()
+                    onSaveSdpOffer(offer.description)
+                },
+                onFailure = {
+                    signalingGuard.resetOfferOnError()
+                },
+            )
+        }
+    }
+
+    // Caller consumes SDP Answer strictly after engine initialization completes.
+    LaunchedEffect(call.sdpAnswer, isEngineReady, isIncoming) {
+        if (!isIncoming && isEngineReady && signalingGuard.canApplyRemoteAnswer(call.sdpAnswer.isNotBlank())) {
             rtcManager.setRemoteAnswer(call.sdpAnswer)
         }
     }
 
-    // Callee consumes SDP Offer and sends Answer once accepted
-    LaunchedEffect(call.sdpOffer, isAccepted, permissionsGranted) {
-        if (isIncoming && isAccepted && permissionsGranted && call.sdpOffer.isNotBlank() && !answerSent) {
-            answerSent = true
-            rtcManager.setRemoteOfferAndCreateAnswer(call.sdpOffer) { answer ->
-                onSaveSdpAnswer(answer.description)
-            }
+    // Callee consumes SDP Offer and creates SDP Answer strictly after acceptance AND engine readiness.
+    LaunchedEffect(call.sdpOffer, isAccepted, isEngineReady, isIncoming) {
+        if (
+            isIncoming &&
+            isAccepted &&
+            isEngineReady &&
+            signalingGuard.tryBeginAnswer(call.sdpOffer.isNotBlank())
+        ) {
+            rtcManager.setRemoteOfferAndCreateAnswer(
+                sdpOffer = call.sdpOffer,
+                onAnswerCreated = { answer ->
+                    signalingGuard.markAnswerSent()
+                    onSaveSdpAnswer(answer.description)
+                },
+                onFailure = {
+                    signalingGuard.resetAnswerOnError()
+                },
+            )
         }
     }
 
-    // Both sides consume remote ICE candidates
+    // Both sides consume remote ICE candidates; WebRtcCallManager buffers safely until remote SDP is set.
     LaunchedEffect(call.id, shouldInitEngine) {
         if (shouldInitEngine) {
             iceCandidatesFlow.collect { list ->
@@ -461,12 +504,12 @@ fun CallSessionScreen(
         }
     }
 
-    // Outgoing ringing timeout (60s -> mark MISSED)
+    // Ringing timeout: outgoing marks MISSED at 60s; incoming closes unanswered screen at 65s
     LaunchedEffect(call.id, isAccepted) {
-        if (!isIncoming && !isAccepted && call.parsedStatus == CallStatus.RINGING) {
-            delay(60_000L)
+        if (!isAccepted && call.parsedStatus == CallStatus.RINGING) {
+            delay(if (isIncoming) 65_000L else 60_000L)
             if (call.parsedStatus == CallStatus.RINGING) {
-                onEnd(0L)
+                if (isIncoming) onReject() else onEnd(0L)
             }
         }
     }
@@ -512,8 +555,12 @@ fun CallSessionScreen(
                     SurfaceViewRenderer(ctx).apply {
                         setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
                         remoteView = this
-                        rtcManager.attachRenderers(localView, this)
+                        rtcManager.attachRemoteRenderer(this)
                     }
+                },
+                onRelease = { view ->
+                    if (remoteView === view) remoteView = null
+                    rtcManager.detachRemoteRenderer(view)
                 },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -533,8 +580,12 @@ fun CallSessionScreen(
                     SurfaceViewRenderer(ctx).apply {
                         setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
                         localView = this
-                        rtcManager.attachRenderers(this, remoteView)
+                        rtcManager.attachLocalRenderer(this)
                     }
+                },
+                onRelease = { view ->
+                    if (localView === view) localView = null
+                    rtcManager.detachLocalRenderer(view)
                 },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -570,15 +621,41 @@ fun CallSessionScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (isEngineReady) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        color = Color.White.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(50),
+                    ) {
+                        Text(
+                            text = if (turnConfigured) "Relay (TURN)" else "Direct (STUN-only)",
+                            color = PureWhite.copy(alpha = 0.85f),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                }
                 if (rtcError != null || permissionDeniedMsg != null) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Surface(color = DangerRed.copy(alpha = 0.85f), shape = RoundedCornerShape(12.dp)) {
-                        Text(
-                            text = permissionDeniedMsg ?: rtcError.orEmpty(),
-                            color = PureWhite,
-                            fontSize = 12.sp,
+                        Column(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = permissionDeniedMsg ?: rtcError.orEmpty(),
+                                color = PureWhite,
+                                fontSize = 12.sp,
+                            )
+                            if (permissionDeniedMsg != null) {
+                                TextButton(
+                                    onClick = { permissionLauncher.launch(requiredPermissions) },
+                                    modifier = Modifier.testTag("call_retry_permissions_button"),
+                                ) {
+                                    Text("Allow permissions", color = PureWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
                     }
                 }
             }

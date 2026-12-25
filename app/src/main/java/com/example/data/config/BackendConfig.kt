@@ -21,6 +21,13 @@ object BackendConfig {
     private const val DEFAULT_FUNCTIONS_REGION = "us-central1"
     internal const val DEFAULT_BACKEND_BASE_URL = "https://kognoux-com.acstan13585690.workers.dev"
 
+    /**
+     * Enabled so Firebase Spark (no Blaze billing / no card) routes incoming-call FCM
+     * pushes (`/call-notify`) and message pushes (`/message-notify`) through the
+     * Cloudflare Worker `kognoux-com` backend once its keyless Google auth is configured.
+     */
+    const val LEGACY_WORKER_PUSH_ENABLED = true
+
     fun workerBaseUrl(): String =
         cleanHttpsBase(BuildConfig.BACKEND_BASE_URL).ifEmpty { DEFAULT_BACKEND_BASE_URL }
 
@@ -34,6 +41,8 @@ object BackendConfig {
     }
 
     fun callNotifyUrl(): String = resolveWorkerRoute(workerBaseUrl(), "call-notify")
+
+    fun messageNotifyUrl(): String = resolveWorkerRoute(workerBaseUrl(), "message-notify")
 
     fun turnCredentialsUrl(): String {
         val workerRoute = resolveWorkerRoute(workerBaseUrl(), "turn-credentials")
@@ -70,6 +79,18 @@ object BackendConfig {
         return if (cleanProject.isNotEmpty()) {
             cleanHttpsUrl("https://$DEFAULT_FUNCTIONS_REGION-$cleanProject.cloudfunctions.net/$functionName")
         } else ""
+    }
+
+    private val ONESIGNAL_UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+    fun oneSignalAppId(): String = cleanOneSignalAppId(BuildConfig.ONESIGNAL_APP_ID)
+
+    internal fun cleanOneSignalAppId(raw: String?): String {
+        val cleaned = raw.orEmpty().trim().trim('"').trim('\'').trim()
+        if (cleaned.isEmpty()) return ""
+        val upper = cleaned.uppercase()
+        if (upper.startsWith("YOUR_") || upper.startsWith("REPLACE_")) return ""
+        return if (ONESIGNAL_UUID_REGEX.matches(cleaned)) cleaned else ""
     }
 
     internal fun cleanHttpsBase(raw: String?): String = cleanHttpsUrl(raw).trimEnd('/')

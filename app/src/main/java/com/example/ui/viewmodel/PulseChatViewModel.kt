@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.cloudinary.CloudinaryUploader
 import com.example.data.notifications.CallPushNotifier
+import com.example.data.notifications.MessagePushNotifier
 import com.example.data.model.BlockedUser
 import com.example.data.model.CallRecord
 import com.example.data.model.CallStatus
@@ -138,6 +139,10 @@ class PulseChatViewModel(
         }
     }
 
+    suspend fun clearFcmTokenForSignOut() {
+        runCatching { chatRepo.clearFcmToken() }
+    }
+
     fun clearToast() {
         _toastMessage.value = null
     }
@@ -182,7 +187,15 @@ class PulseChatViewModel(
         memberUids: List<String>,
         photoUri: Uri? = null,
         onCreated: (String) -> Unit,
+        onFailed: (String) -> Unit = {},
     ) {
+        val cleanTitle = title.trim().take(80)
+        if (cleanTitle.isEmpty()) {
+            val msg = "Please enter a name."
+            _toastMessage.value = msg
+            onFailed(msg)
+            return
+        }
         viewModelScope.launch {
             var uploadedUrl = ""
             if (photoUri != null) {
@@ -203,14 +216,22 @@ class PulseChatViewModel(
                     val err = uploadResult.exceptionOrNull()?.localizedMessage ?: "Group photo upload failed"
                     _uploadState.value = _uploadState.value.copy(active = false, error = err)
                     _toastMessage.value = err
+                    onFailed(err)
                     return@launch
                 }
                 uploadedUrl = uploadResult.getOrThrow().secureUrl
                 _uploadState.value = UploadProgressState()
             }
-            chatRepo.createGroupOrChannel(type, title, description, memberUids, uploadedUrl)
-                .onSuccess(onCreated)
-                .onFailure { _toastMessage.value = it.localizedMessage ?: "Could not create" }
+            chatRepo.createGroupOrChannel(type, cleanTitle, description, memberUids, uploadedUrl)
+                .onSuccess { cid ->
+                    _uploadState.value = UploadProgressState()
+                    onCreated(cid)
+                }
+                .onFailure {
+                    val err = it.localizedMessage ?: "Could not create"
+                    _toastMessage.value = err
+                    onFailed(err)
+                }
         }
     }
 
@@ -264,6 +285,21 @@ class PulseChatViewModel(
         }
     }
 
+    fun renameGroup(conversationId: String, newTitle: String) {
+        val cleanName = newTitle.trim().take(80)
+        if (cleanName.isEmpty()) {
+            _toastMessage.value = "Group name cannot be empty."
+            return
+        }
+        viewModelScope.launch {
+            chatRepo.updateConversation(conversationId, mapOf("title" to cleanName))
+                .onSuccess { _toastMessage.value = "Group name updated" }
+                .onFailure { e ->
+                    _toastMessage.value = e.localizedMessage ?: "Could not update group name"
+                }
+        }
+    }
+
     fun deleteConversation(conversationId: String, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             chatRepo.deleteConversation(conversationId)
@@ -308,8 +344,12 @@ class PulseChatViewModel(
                 replyTo = replyTo,
                 silent = silent,
                 scheduledAtMillis = scheduledAtMillis,
-            ).onSuccess { onSent() }
-                .onFailure { _toastMessage.value = it.localizedMessage ?: "Failed to send message" }
+            ).onSuccess { msgId ->
+                onSent()
+                if (scheduledAtMillis == 0L) {
+                    launch { MessagePushNotifier.notifyNewMessage(conversation.id, msgId) }
+                }
+            }.onFailure { _toastMessage.value = it.localizedMessage ?: "Failed to send message" }
         }
     }
 
@@ -327,8 +367,10 @@ class PulseChatViewModel(
                 fileSizeBytes = original.fileSizeBytes,
                 durationMs = original.durationMs,
                 forwardedFromName = original.senderName.ifBlank { "PulseChat" },
-            ).onSuccess { _toastMessage.value = "Forwarded to ${target.title}" }
-                .onFailure { _toastMessage.value = it.localizedMessage ?: "Forward failed" }
+            ).onSuccess { msgId ->
+                _toastMessage.value = "Forwarded to ${target.title}"
+                launch { MessagePushNotifier.notifyNewMessage(target.id, msgId) }
+            }.onFailure { _toastMessage.value = it.localizedMessage ?: "Forward failed" }
         }
     }
 
@@ -375,8 +417,9 @@ class PulseChatViewModel(
                     mimeType = res.mimeType,
                     fileSizeBytes = res.sizeBytes,
                     durationMs = durationMs,
-                ).onSuccess {
+                ).onSuccess { msgId ->
                     _uploadState.value = UploadProgressState()
+                    launch { MessagePushNotifier.notifyNewMessage(conversation.id, msgId) }
                 }.onFailure { e ->
                     val msg = e.localizedMessage ?: "Failed to save media message"
                     _uploadState.value = _uploadState.value.copy(active = false, error = msg)

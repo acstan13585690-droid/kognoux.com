@@ -232,6 +232,18 @@ class PulseChatRepository(
         }
     }
 
+    suspend fun clearFcmToken(): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        return safeCall(OperationType.UPDATE, "users/$uid") {
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "fcmToken" to "",
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+        }
+    }
+
     suspend fun deleteAccountData(): Result<Unit> {
         val uid = requireUserId()
         return safeCall(OperationType.DELETE, "users/$uid") {
@@ -520,8 +532,8 @@ class PulseChatRepository(
             msgRef.set(payload).await()
 
             val preview = when (type) {
-                MessageType.IMAGE -> "Photo"
-                MessageType.VIDEO -> "Video"
+                MessageType.IMAGE -> if (cleanText.isNotEmpty()) "Photo: $cleanText" else "Photo"
+                MessageType.VIDEO -> if (cleanText.isNotEmpty()) "Video: $cleanText" else "Video"
                 MessageType.VOICE -> "Voice message"
                 MessageType.AUDIO -> "Audio file"
                 MessageType.FILE -> fileName.ifBlank { "Document" }
